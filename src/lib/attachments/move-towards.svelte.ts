@@ -47,19 +47,16 @@ export function moveTowards(
     const deltaTime = currentTime - lastTime;
     lastTime = currentTime;
 
-    // Normalise delta time to 60 fps. This ensures consistent animation speed regardless of frame rate
-    const normalisedDelta = deltaTime / (50 / 3);
+    const normalisedDelta = deltaTime * 0.06;
 
     const difference = targetValue - currentValue;
 
-    // Check if we're close enough to the target
     if (Math.abs(difference) < threshold) {
       currentValue = targetValue;
       animationId = null;
       return;
     }
 
-    // Smooth interpolation with frame-rate independence
     const step = difference * smoothing * normalisedDelta;
 
     currentValue += step;
