@@ -102,7 +102,7 @@
       bind:targetScale={viewerScaleTarget}
       confine={viewerConfine}
     >
-      <img src="https://picsum.photos/256" alt="" />
+      <img src="https://picsum.photos/256" alt="" style="display: block;" />
     </Viewer>
     <div
       style="display: flex; flex-direction: column; gap: 1rem; position: absolute; top: 1rem; inset-inline-start: 1rem;"
