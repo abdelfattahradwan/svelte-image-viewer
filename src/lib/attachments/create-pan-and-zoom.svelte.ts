@@ -2,15 +2,22 @@ import type { Attachment } from "svelte/attachments";
 import { untrack } from "svelte";
 
 interface PanAndZoomParams {
+  /** Horizontal pan offset in pixels, relative to the element's centre. */
   get offsetX(): number;
   set offsetX(value: number);
+  /** Vertical pan offset in pixels, relative to the element's centre. */
   get offsetY(): number;
   set offsetY(value: number);
+  /** Current zoom scale factor. */
   get scale(): number;
   set scale(value: number);
+  /** Minimum allowed scale. Defaults to `0.25`. */
   minScale?: number;
+  /** Maximum allowed scale. Defaults to `2.0`. */
   maxScale?: number;
+  /** Divisor applied to wheel delta when computing zoom speed. Defaults to `500`. */
   scaleSmoothing?: number;
+  /** Whether to constrain scale and offsets so the content stays within the element's bounds. */
   confine?: boolean;
 }
 
