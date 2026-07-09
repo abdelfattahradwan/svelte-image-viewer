@@ -370,5 +370,5 @@ function midpoint(
   x2: number,
   y2: number,
 ): [number, number] {
-  return [(x1 + x2) / 2, (y1 + y2) / 2];
+  return [(x1 + x2) * 0.5, (y1 + y2) * 0.5];
 }
