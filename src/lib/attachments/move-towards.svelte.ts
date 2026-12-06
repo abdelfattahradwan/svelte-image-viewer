@@ -1,3 +1,5 @@
+import { untrack } from "svelte";
+
 /**
  * Smoothly animates a value towards a target using requestAnimationFrame.
  *
@@ -22,9 +24,7 @@ export function moveTowards(
       get target() {
         return getInitialValue();
       },
-      set target(value: number) {
-        void value;
-      },
+      set target(value: number) {},
       destroy() {
         void 0;
       },
@@ -36,8 +36,9 @@ export function moveTowards(
   let targetValue = $derived(getInitialValue());
 
   $effect(() => {
-    void targetValue;
-    startAnimation();
+    if (targetValue !== untrack(() => currentValue)) {
+      startAnimation();
+    }
   });
 
   let animationId: number | null = null;
