@@ -4,17 +4,20 @@ import { untrack } from "svelte";
  * Smoothly animates a value towards a target using requestAnimationFrame.
  *
  * @param initialValue - The initial value to start from
- * @param smoothing - How quickly to approach the target (0-1, lower = smoother/slower)
+ * @param smoothing - How quickly to approach the target (0-1, lower = smoother/slower), or a getter returning it
  * @param threshold - Stop animating when within this distance of target
  * @returns Object with current value state and update function
  */
 export function moveTowards(
   initialValue: number | (() => number) = 0,
-  smoothing: number = 0.125,
+  smoothing: number | (() => number) = 0.125,
   threshold: number = 0.00125,
 ) {
   const getInitialValue =
     typeof initialValue === "function" ? initialValue : () => initialValue;
+
+  const getSmoothing =
+    typeof smoothing === "function" ? smoothing : () => smoothing;
 
   if (typeof window === "undefined") {
     return {
@@ -58,9 +61,10 @@ export function moveTowards(
       return;
     }
 
-    const step = difference * smoothing * normalisedDelta;
+    // Capped at 1 so a long frame (e.g. after a background tab resumes) lands on the target instead of overshooting it.
+    const factor = Math.min(1, getSmoothing() * normalisedDelta);
 
-    currentValue += step;
+    currentValue += difference * factor;
 
     animationId = window.requestAnimationFrame(animate);
   };

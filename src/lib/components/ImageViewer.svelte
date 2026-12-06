@@ -39,16 +39,27 @@
 
   export function scaleImageToFit() {
     if (image) {
-      const result = scaleToFit(image, targetScale);
+      const result = scaleToFit(image);
       targetOffsetX = result.targetOffsetX;
       targetOffsetY = result.targetOffsetY;
       targetScale = result.targetScale;
     }
   }
 
-  const animatedOffsetX = moveTowards(() => targetOffsetX, smoothing);
-  const animatedOffsetY = moveTowards(() => targetOffsetY, smoothing);
-  const animatedScale = moveTowards(() => targetScale, smoothing);
+  const animatedOffsetX = moveTowards(
+    () => targetOffsetX,
+    () => smoothing,
+  );
+
+  const animatedOffsetY = moveTowards(
+    () => targetOffsetY,
+    () => smoothing,
+  );
+
+  const animatedScale = moveTowards(
+    () => targetScale,
+    () => smoothing,
+  );
 
   $effect(() => {
     return () => {

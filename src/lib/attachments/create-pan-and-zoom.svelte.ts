@@ -150,6 +150,39 @@ export function createPanAndZoom(
         (clientY - rect.top - rect.height * 0.5 - params.offsetY) / scale;
     }
 
+    function setPinchStart() {
+      const [p1, p2] = Array.from(pointers.values());
+
+      initialDistance = distance(
+        p1.clientX,
+        p1.clientY,
+        p2.clientX,
+        p2.clientY,
+      );
+
+      initialScale = params.scale;
+
+      const currentOffsetX = params.offsetX;
+      const currentOffsetY = params.offsetY;
+
+      const [initialMidpointX, initialMidpointY] = midpoint(
+        p1.clientX,
+        p1.clientY,
+        p2.clientX,
+        p2.clientY,
+      );
+
+      const rect = element.getBoundingClientRect();
+
+      centreX =
+        (initialMidpointX - rect.left - rect.width * 0.5 - currentOffsetX) /
+        initialScale;
+
+      centreY =
+        (initialMidpointY - rect.top - rect.height * 0.5 - currentOffsetY) /
+        initialScale;
+    }
+
     function handlePointerDown(event: PointerEvent) {
       event.preventDefault();
       pointers.set(event.pointerId, event);
@@ -158,36 +191,7 @@ export function createPanAndZoom(
       if (pointers.size === 1) {
         setPanSurface(event.clientX, event.clientY);
       } else if (pointers.size === 2) {
-        const [p1, p2] = Array.from(pointers.values());
-
-        initialDistance = distance(
-          p1.clientX,
-          p1.clientY,
-          p2.clientX,
-          p2.clientY,
-        );
-
-        initialScale = params.scale;
-
-        const currentOffsetX = params.offsetX;
-        const currentOffsetY = params.offsetY;
-
-        const [initialMidpointX, initialMidpointY] = midpoint(
-          p1.clientX,
-          p1.clientY,
-          p2.clientX,
-          p2.clientY,
-        );
-
-        const rect = element.getBoundingClientRect();
-
-        centreX =
-          (initialMidpointX - rect.left - rect.width * 0.5 - currentOffsetX) /
-          initialScale;
-
-        centreY =
-          (initialMidpointY - rect.top - rect.height * 0.5 - currentOffsetY) /
-          initialScale;
+        setPinchStart();
       }
     }
 
@@ -293,6 +297,8 @@ export function createPanAndZoom(
         }
 
         setPanSurface(pointer.clientX, pointer.clientY);
+      } else if (pointers.size === 2) {
+        setPinchStart();
       }
     }
 

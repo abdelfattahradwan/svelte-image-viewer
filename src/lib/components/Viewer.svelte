@@ -38,16 +38,27 @@
 
   export function scaleContentToFit() {
     if (content) {
-      const result = scaleToFit(content, targetScale);
+      const result = scaleToFit(content);
       targetOffsetX = result.targetOffsetX;
       targetOffsetY = result.targetOffsetY;
       targetScale = result.targetScale;
     }
   }
 
-  const animatedOffsetX = moveTowards(() => targetOffsetX, smoothing);
-  const animatedOffsetY = moveTowards(() => targetOffsetY, smoothing);
-  const animatedScale = moveTowards(() => targetScale, smoothing);
+  const animatedOffsetX = moveTowards(
+    () => targetOffsetX,
+    () => smoothing,
+  );
+
+  const animatedOffsetY = moveTowards(
+    () => targetOffsetY,
+    () => smoothing,
+  );
+
+  const animatedScale = moveTowards(
+    () => targetScale,
+    () => smoothing,
+  );
 
   $effect(() => {
     return () => {
