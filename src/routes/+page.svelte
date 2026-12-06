@@ -46,9 +46,9 @@
     This is a simple image viewer component that supports panning and zooming.
   </p>
   <p>
-    Visit <a href="https://github.com/abdelfattahradwan/svelte-image-viewer"
-      >the GitHub repository</a
-    > to read the documentation
+    Visit <a href="https://github.com/abdelfattahradwan/svelte-image-viewer">
+      the GitHub repository
+    </a> to read the documentation
   </p>
   <h2>Image Viewer</h2>
   <div
