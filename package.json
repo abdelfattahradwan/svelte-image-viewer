@@ -45,14 +45,14 @@
     "!dist/**/*.spec.*"
   ],
   "scripts": {
-    "build": "vite build && npm run package",
+    "build": "vite build && bun run package",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "dev": "vite dev",
     "lint": "eslint --no-cache --concurrency auto .",
     "package": "svelte-kit sync && svelte-package && publint",
     "prepare": "svelte-kit sync",
-    "prepublishOnly": "npm run package",
+    "prepublishOnly": "bun run package",
     "preview": "vite preview"
   },
   "devDependencies": {
