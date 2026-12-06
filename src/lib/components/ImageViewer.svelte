@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { createPanAndZoom } from "$lib/attachments/create-pan-and-zoom.svelte.js";
-  import { moveTowards } from "$lib/attachments/move-towards.svelte.js";
-  import { scaleToFit } from "$lib/utilities/scale-to-fit.js";
+  import { createPanAndZoom } from "#/lib/attachments/create-pan-and-zoom.svelte.ts";
+  import { moveTowards } from "#/lib/attachments/move-towards.svelte.ts";
+  import { scaleToFit } from "#/lib/utilities/scale-to-fit.ts";
 
   let {
     src,

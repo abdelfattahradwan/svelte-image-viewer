@@ -1,7 +1,7 @@
 <script lang="ts">
   import "../app.css";
-  import ImageViewer from "$lib/components/ImageViewer.svelte";
-  import Viewer from "$lib/components/Viewer.svelte";
+  import ImageViewer from "#/lib/components/ImageViewer.svelte";
+  import Viewer from "#/lib/components/Viewer.svelte";
 
   let imageViewer = $state<ImageViewer>();
 

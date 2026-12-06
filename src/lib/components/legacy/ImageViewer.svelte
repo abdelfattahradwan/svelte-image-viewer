@@ -1,5 +1,5 @@
 <script lang="ts">
-  import panAndZoom from "$lib/actions/pan-and-zoom.js";
+  import panAndZoom from "#/lib/actions/pan-and-zoom.ts";
   import { Tween } from "svelte/motion";
   import { cubicOut } from "svelte/easing";
 
