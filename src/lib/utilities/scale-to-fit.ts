@@ -1,4 +1,4 @@
-import { getRotatedSize } from "#/lib/utilities/rotation.ts";
+import { getRotatedSize } from "$lib/utilities/rotation.js";
 
 export interface ScaleToFitTargets {
   targetOffsetX: number;

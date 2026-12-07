@@ -1,5 +1,5 @@
 import type { Attachment } from "svelte/attachments";
-import { getRotatedSize, rotatePoint } from "#/lib/utilities/rotation.ts";
+import { getRotatedSize, rotatePoint } from "$lib/utilities/rotation.js";
 
 interface PanAndZoomParams {
   /** Horizontal pan offset in pixels, relative to the element's centre. */
