@@ -1,3 +1,5 @@
+import { getRotatedSize } from "#/lib/utilities/rotation.ts";
+
 export interface ScaleToFitTargets {
   targetOffsetX: number;
   targetOffsetY: number;
@@ -11,38 +13,40 @@ export interface ScaleToFitTargets {
  * whether a pan or zoom animation is still in progress.
  *
  * @param element - The element to measure against its parent
- * @returns Target offsets and scale for the viewer components
+ * @param rotation - The element's rotation in degrees
+ * @returns Target offsets and scale for the viewer components, with the scale kept between `minScale` and `maxScale`
  */
-export function scaleToFit(element: HTMLElement): ScaleToFitTargets {
+export function scaleToFit(
+  element: HTMLElement,
+  rotation: number,
+  minScale: number,
+  maxScale: number,
+): ScaleToFitTargets {
   const parent = element.parentElement;
 
   if (parent === null) {
     return getDefaultTargets();
   }
 
-  const elementWidth = element.offsetWidth;
-  const elementHeight = element.offsetHeight;
-  const parentWidth = parent.clientWidth;
-  const parentHeight = parent.clientHeight;
-
-  if (
-    elementWidth === 0 ||
-    elementHeight === 0 ||
-    parentWidth === 0 ||
-    parentHeight === 0
-  ) {
-    return getDefaultTargets();
-  }
+  const [elementWidth, elementHeight] = getRotatedSize(
+    element.offsetWidth,
+    element.offsetHeight,
+    rotation,
+  );
 
   const scale = Math.min(
-    parentWidth / elementWidth,
-    parentHeight / elementHeight,
+    parent.clientWidth / elementWidth,
+    parent.clientHeight / elementHeight,
   );
+
+  if (!Number.isFinite(scale) || scale <= 0) {
+    return getDefaultTargets();
+  }
 
   return {
     targetOffsetX: 0,
     targetOffsetY: 0,
-    targetScale: Number.isFinite(scale) && scale > 0 ? scale : 1,
+    targetScale: Math.min(maxScale, Math.max(minScale, scale)),
   };
 }
 

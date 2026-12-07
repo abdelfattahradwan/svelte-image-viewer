@@ -1,5 +1,5 @@
 import type { Attachment } from "svelte/attachments";
-import { untrack } from "svelte";
+import { getRotatedSize, rotatePoint } from "#/lib/utilities/rotation.ts";
 
 interface PanAndZoomParams {
   /** Horizontal pan offset in pixels, relative to the element's centre. */
@@ -11,61 +11,82 @@ interface PanAndZoomParams {
   /** Current zoom scale factor. */
   get scale(): number;
   set scale(value: number);
+  /** Current rotation in degrees, clockwise. */
+  get rotation(): number;
+  set rotation(value: number);
   /** Minimum allowed scale. Defaults to `0.25`. */
   minScale?: number;
   /** Maximum allowed scale. Defaults to `2.0`. */
   maxScale?: number;
   /** Divisor applied to wheel delta when computing zoom speed. Defaults to `500`. */
   scaleSmoothing?: number;
-  /** Whether to constrain scale and offsets so the content stays within the element's bounds. */
+  /**
+   * Whether to keep the content within the element's bounds, even when rotated.
+   * If the content has to zoom out to fit, it zooms back in once there's room again.
+   */
   confine?: boolean;
+  /** Whether twisting two fingers rotates the content. Defaults to `true`. */
+  rotateOnTwist?: boolean;
+  /** How far, in degrees, two fingers must twist before the content rotates, so pinching to zoom doesn't tilt it. Defaults to `15`. */
+  twistThreshold?: number;
+  /** Whether a two-finger rotation snaps to the nearest multiple of `rotationStep` when the fingers lift. Defaults to `false`. */
+  snapRotationOnRelease?: boolean;
+  /** Angle in degrees that rotations snap to. Defaults to `90`. */
+  rotationStep?: number;
 }
 
+/**
+ * Pass options as getters, so changing one doesn't restart the attachment mid-gesture.
+ */
 export function createPanAndZoom(
   params: PanAndZoomParams,
 ): Attachment<HTMLElement> {
   return (element) => {
     const pointers = new Map<number, PointerEvent>();
 
+    let basisOffsetX = 0;
+    let basisOffsetY = 0;
+    let basisScale = 0;
+    let basisRotation = 0;
+    let basisConfine = false;
+
+    let panAnchorX = 0;
+    let panAnchorY = 0;
+
     let initialDistance = 0;
     let initialScale = 0;
+    let initialRotation = 0;
+    let lastAngle = 0;
+    let angleDelta = 0;
+    let twistEngaged = false;
+    let twistOffset = 0;
 
-    let centreX = 0;
-    let centreY = 0;
+    let pinchAnchorX = 0;
+    let pinchAnchorY = 0;
 
-    let panSurfaceX = 0;
-    let panSurfaceY = 0;
+    let preferredScale = 0;
+    let writtenScale: number | undefined;
 
-    function getConfinement() {
+    function getConfinement(rotation: number) {
       if (params.confine !== true) {
         return undefined;
       }
 
-      const content =
-        element.firstElementChild instanceof HTMLElement
-          ? element.firstElementChild
-          : undefined;
+      const content = element.firstElementChild;
 
-      if (content === undefined) {
+      if (!(content instanceof HTMLElement)) {
         return undefined;
       }
 
-      const rect = element.getBoundingClientRect();
-      const contentWidth = content.offsetWidth;
-      const contentHeight = content.offsetHeight;
-
-      if (
-        rect.width === 0 ||
-        rect.height === 0 ||
-        contentWidth === 0 ||
-        contentHeight === 0
-      ) {
-        return undefined;
-      }
+      const [contentWidth, contentHeight] = getRotatedSize(
+        content.offsetWidth,
+        content.offsetHeight,
+        rotation,
+      );
 
       const fitScale = Math.min(
-        rect.width / contentWidth,
-        rect.height / contentHeight,
+        element.clientWidth / contentWidth,
+        element.clientHeight / contentHeight,
       );
 
       if (!Number.isFinite(fitScale) || fitScale <= 0) {
@@ -73,284 +94,365 @@ export function createPanAndZoom(
       }
 
       return {
-        containerWidth: rect.width,
-        containerHeight: rect.height,
+        containerWidth: element.clientWidth,
+        containerHeight: element.clientHeight,
         contentWidth,
         contentHeight,
         fitScale,
       };
     }
 
-    function confineScale(scale: number): number {
-      const minScale = params.minScale ?? 0.25;
-      const maxScale = params.maxScale ?? 2.0;
-      const confinement = getConfinement();
-
-      if (confinement === undefined) {
-        return clamp(scale, minScale, maxScale);
+    function getPreferredScale(): number {
+      if (params.scale !== writtenScale) {
+        preferredScale = params.scale;
       }
 
-      const confinedMaxScale = Math.min(maxScale, confinement.fitScale);
-      const confinedMinScale = Math.min(minScale, confinedMaxScale);
-
-      return clamp(scale, confinedMinScale, confinedMaxScale);
+      return preferredScale;
     }
 
-    function confineOffsets(
+    function write(
       offsetX: number,
       offsetY: number,
-      scale: number,
-    ): [number, number] {
-      const confinement = getConfinement();
+      shownScale: number,
+      preferred: number,
+      rotation: number,
+    ) {
+      const confinement = getConfinement(rotation);
 
       if (confinement === undefined) {
-        return [offsetX, offsetY];
+        params.offsetX = offsetX;
+        params.offsetY = offsetY;
+      } else {
+        const maxX =
+          Math.abs(
+            confinement.contentWidth * shownScale - confinement.containerWidth,
+          ) * 0.5;
+
+        const maxY =
+          Math.abs(
+            confinement.contentHeight * shownScale -
+              confinement.containerHeight,
+          ) * 0.5;
+
+        params.offsetX = clamp(offsetX, -maxX, maxX);
+        params.offsetY = clamp(offsetY, -maxY, maxY);
       }
 
-      const scaledWidth = confinement.contentWidth * scale;
-      const scaledHeight = confinement.contentHeight * scale;
-      const maxX = Math.abs(scaledWidth - confinement.containerWidth) * 0.5;
-      const maxY = Math.abs(scaledHeight - confinement.containerHeight) * 0.5;
+      preferredScale = preferred;
+      writtenScale = shownScale;
 
-      return [clamp(offsetX, -maxX, maxX), clamp(offsetY, -maxY, maxY)];
+      params.scale = shownScale;
+      params.rotation = rotation;
     }
 
-    function confineCurrentOffsets() {
-      const confinedScale = confineScale(params.scale);
-      const [confinedX, confinedY] = confineOffsets(
+    function confineTargets() {
+      const preferred = getPreferredScale();
+
+      write(
         params.offsetX,
         params.offsetY,
-        confinedScale,
+        Math.min(
+          preferred,
+          getConfinement(params.rotation)?.fitScale ?? params.scale,
+        ),
+        preferred,
+        params.rotation,
       );
-
-      params.offsetX = confinedX;
-      params.offsetY = confinedY;
-      params.scale = confinedScale;
     }
 
-    function confineCurrentOffsetsWithoutTracking() {
-      untrack(confineCurrentOffsets);
+    function setBasis() {
+      basisOffsetX = params.offsetX;
+      basisOffsetY = params.offsetY;
+      basisScale = params.scale;
+      basisRotation = params.rotation;
+      basisConfine = params.confine === true;
     }
 
-    function setPanSurface(clientX: number, clientY: number) {
-      const scale = params.scale;
+    function hasBasisChanged(): boolean {
+      return (
+        params.offsetX !== basisOffsetX ||
+        params.offsetY !== basisOffsetY ||
+        params.scale !== basisScale ||
+        params.rotation !== basisRotation ||
+        (params.confine === true) !== basisConfine
+      );
+    }
 
-      if (scale === 0) {
-        panSurfaceX = 0;
-        panSurfaceY = 0;
+    function getCentreOffset(clientX: number, clientY: number) {
+      const rect = element.getBoundingClientRect();
+
+      return [
+        clientX - rect.left - rect.width * 0.5,
+        clientY - rect.top - rect.height * 0.5,
+      ] as const;
+    }
+
+    function getPinchMidpoint() {
+      const [p1, p2] = Array.from(pointers.values());
+
+      return getCentreOffset(
+        (p1.clientX + p2.clientX) * 0.5,
+        (p1.clientY + p2.clientY) * 0.5,
+      );
+    }
+
+    function anchorPan(pointer: PointerEvent) {
+      setBasis();
+
+      const [x, y] = getCentreOffset(pointer.clientX, pointer.clientY);
+
+      panAnchorX = (x - params.offsetX) / params.scale;
+      panAnchorY = (y - params.offsetY) / params.scale;
+    }
+
+    function anchorPinch(keepTwist: boolean) {
+      setBasis();
+
+      const [p1, p2] = Array.from(pointers.values());
+
+      initialDistance = distance(p1, p2);
+      initialScale = params.scale;
+      initialRotation = params.rotation;
+      lastAngle = angle(p1, p2);
+      angleDelta = 0;
+      twistOffset = 0;
+
+      if (!keepTwist) {
+        twistEngaged = false;
+      }
+
+      const [midpointX, midpointY] = getPinchMidpoint();
+
+      pinchAnchorX = (midpointX - params.offsetX) / params.scale;
+      pinchAnchorY = (midpointY - params.offsetY) / params.scale;
+    }
+
+    function getTwist(): number {
+      if (params.rotateOnTwist === false) {
+        return 0;
+      }
+
+      if (!twistEngaged) {
+        if (Math.abs(angleDelta) <= (params.twistThreshold ?? 15)) {
+          return 0;
+        }
+
+        twistEngaged = true;
+        twistOffset = angleDelta;
+      }
+
+      return angleDelta - twistOffset;
+    }
+
+    function snapReleasedRotation(pivotX: number, pivotY: number) {
+      if (params.snapRotationOnRelease !== true) {
         return;
       }
 
-      const rect = element.getBoundingClientRect();
+      const currentRotation = params.rotation;
+      const step = params.rotationStep ?? 90;
+      const rotation = Math.round(currentRotation / step) * step;
 
-      panSurfaceX =
-        (clientX - rect.left - rect.width * 0.5 - params.offsetX) / scale;
+      if (rotation === currentRotation) {
+        return;
+      }
 
-      panSurfaceY =
-        (clientY - rect.top - rect.height * 0.5 - params.offsetY) / scale;
-    }
+      const preferred = getPreferredScale();
 
-    function setPinchStart() {
-      const [p1, p2] = Array.from(pointers.values());
-
-      initialDistance = distance(
-        p1.clientX,
-        p1.clientY,
-        p2.clientX,
-        p2.clientY,
+      const scale = Math.min(
+        preferred,
+        getConfinement(rotation)?.fitScale ?? Infinity,
       );
 
-      initialScale = params.scale;
+      const scaleRatio = scale / params.scale;
 
-      const currentOffsetX = params.offsetX;
-      const currentOffsetY = params.offsetY;
-
-      const [initialMidpointX, initialMidpointY] = midpoint(
-        p1.clientX,
-        p1.clientY,
-        p2.clientX,
-        p2.clientY,
+      const [rotatedX, rotatedY] = rotatePoint(
+        params.offsetX - pivotX,
+        params.offsetY - pivotY,
+        rotation - currentRotation,
       );
 
-      const rect = element.getBoundingClientRect();
-
-      centreX =
-        (initialMidpointX - rect.left - rect.width * 0.5 - currentOffsetX) /
-        initialScale;
-
-      centreY =
-        (initialMidpointY - rect.top - rect.height * 0.5 - currentOffsetY) /
-        initialScale;
+      write(
+        pivotX + scaleRatio * rotatedX,
+        pivotY + scaleRatio * rotatedY,
+        scale,
+        preferred,
+        rotation,
+      );
     }
 
     function handlePointerDown(event: PointerEvent) {
       event.preventDefault();
+
       pointers.set(event.pointerId, event);
       element.setPointerCapture(event.pointerId);
 
       if (pointers.size === 1) {
-        setPanSurface(event.clientX, event.clientY);
+        anchorPan(event);
       } else if (pointers.size === 2) {
-        setPinchStart();
+        anchorPinch(false);
       }
     }
 
     function handlePointerMove(event: PointerEvent) {
+      const previous = pointers.get(event.pointerId);
+
+      if (previous === undefined) {
+        return;
+      }
+
+      event.preventDefault();
+
+      if (pointers.size === 1) {
+        if (hasBasisChanged()) {
+          anchorPan(previous);
+        }
+
+        pointers.set(event.pointerId, event);
+
+        const scale = params.scale;
+        const [x, y] = getCentreOffset(event.clientX, event.clientY);
+
+        write(
+          x - panAnchorX * scale,
+          y - panAnchorY * scale,
+          scale,
+          getPreferredScale(),
+          params.rotation,
+        );
+      } else if (pointers.size === 2) {
+        if (
+          hasBasisChanged() ||
+          (twistEngaged && params.rotateOnTwist === false)
+        ) {
+          anchorPinch(params.rotateOnTwist !== false);
+        }
+
+        pointers.set(event.pointerId, event);
+
+        const [p1, p2] = Array.from(pointers.values());
+        const currentAngle = angle(p1, p2);
+
+        angleDelta += normaliseAngle(currentAngle - lastAngle);
+        lastAngle = currentAngle;
+
+        const twist = getTwist();
+        const rotation = initialRotation + twist;
+
+        const preferred = clamp(
+          (initialScale * distance(p1, p2)) / initialDistance,
+          params.minScale ?? 0.25,
+          params.maxScale ?? 2.0,
+        );
+
+        const scale = Math.min(
+          preferred,
+          getConfinement(rotation)?.fitScale ?? Infinity,
+        );
+
+        const [midpointX, midpointY] = getPinchMidpoint();
+
+        const [anchorX, anchorY] = rotatePoint(
+          pinchAnchorX,
+          pinchAnchorY,
+          twist,
+        );
+
+        write(
+          midpointX - scale * anchorX,
+          midpointY - scale * anchorY,
+          scale,
+          preferred,
+          rotation,
+        );
+      } else {
+        pointers.set(event.pointerId, event);
+        return;
+      }
+
+      setBasis();
+    }
+
+    function handlePointerUp(event: PointerEvent) {
       if (!pointers.has(event.pointerId)) {
         return;
       }
 
       event.preventDefault();
 
-      pointers.set(event.pointerId, event);
+      const pivot = pointers.size === 2 ? getPinchMidpoint() : undefined;
 
-      if (pointers.size === 1) {
-        const pointer = pointers.get(event.pointerId);
-
-        if (pointer === undefined) {
-          return;
-        }
-
-        const currentScale = params.scale;
-
-        if (currentScale === 0) {
-          return;
-        }
-
-        const rect = element.getBoundingClientRect();
-
-        const newX =
-          pointer.clientX -
-          rect.left -
-          rect.width * 0.5 -
-          panSurfaceX * currentScale;
-
-        const newY =
-          pointer.clientY -
-          rect.top -
-          rect.height * 0.5 -
-          panSurfaceY * currentScale;
-
-        const [confinedX, confinedY] = confineOffsets(newX, newY, currentScale);
-
-        params.offsetX = confinedX;
-        params.offsetY = confinedY;
-      } else if (pointers.size === 2) {
-        const [p1, p2] = Array.from(pointers.values());
-
-        const currentDistance = distance(
-          p1.clientX,
-          p1.clientY,
-          p2.clientX,
-          p2.clientY,
-        );
-
-        if (initialDistance === 0) {
-          return;
-        }
-
-        const scaleChange = currentDistance / initialDistance;
-
-        const newScale = confineScale(initialScale * scaleChange);
-
-        const [currentMidpointX, currentMidpointY] = midpoint(
-          p1.clientX,
-          p1.clientY,
-          p2.clientX,
-          p2.clientY,
-        );
-
-        const rect = element.getBoundingClientRect();
-
-        const newOffsetX =
-          currentMidpointX - rect.left - rect.width * 0.5 - newScale * centreX;
-
-        const newOffsetY =
-          currentMidpointY - rect.top - rect.height * 0.5 - newScale * centreY;
-
-        const [confinedX, confinedY] = confineOffsets(
-          newOffsetX,
-          newOffsetY,
-          newScale,
-        );
-
-        params.offsetX = confinedX;
-        params.offsetY = confinedY;
-
-        params.scale = newScale;
-      }
-    }
-
-    function handlePointerUp(event: PointerEvent) {
-      event.preventDefault();
       pointers.delete(event.pointerId);
 
       if (element.hasPointerCapture(event.pointerId)) {
         element.releasePointerCapture(event.pointerId);
       }
 
+      if (pivot !== undefined && twistEngaged) {
+        snapReleasedRotation(pivot[0], pivot[1]);
+      }
+
       if (pointers.size === 1) {
-        const pointer = Array.from(pointers.values()).at(0);
-
-        if (pointer === undefined) {
-          return;
-        }
-
-        setPanSurface(pointer.clientX, pointer.clientY);
+        anchorPan(Array.from(pointers.values())[0]);
       } else if (pointers.size === 2) {
-        setPinchStart();
+        anchorPinch(true);
       }
     }
 
     function handleWheel(event: WheelEvent) {
       event.preventDefault();
 
-      const delta = -event.deltaY;
-      const scaleChange = 1 + delta / (params.scaleSmoothing ?? 500);
-      const currentScale = params.scale;
-
-      if (currentScale === 0) {
+      if (event.deltaY === 0) {
         return;
       }
 
-      const newScale = confineScale(currentScale * scaleChange);
+      const currentScale = params.scale;
+      const rotation = params.rotation;
 
-      const adjustedScale = newScale / currentScale;
+      const preferred = clamp(
+        currentScale * (1 - event.deltaY / (params.scaleSmoothing ?? 500)),
+        params.minScale ?? 0.25,
+        params.maxScale ?? 2.0,
+      );
 
-      const rect = element.getBoundingClientRect();
+      const scale = Math.min(
+        preferred,
+        getConfinement(rotation)?.fitScale ?? Infinity,
+      );
 
-      const newOffsetX = event.clientX - rect.left - rect.width * 0.5;
-      const newOffsetY = event.clientY - rect.top - rect.height * 0.5;
+      const scaleRatio = scale / currentScale;
 
-      const newX = newOffsetX - adjustedScale * (newOffsetX - params.offsetX);
-      const newY = newOffsetY - adjustedScale * (newOffsetY - params.offsetY);
-      const [confinedX, confinedY] = confineOffsets(newX, newY, newScale);
+      const [cursorX, cursorY] = getCentreOffset(event.clientX, event.clientY);
 
-      params.offsetX = confinedX;
-      params.offsetY = confinedY;
-
-      params.scale = newScale;
+      write(
+        cursorX - scaleRatio * (cursorX - params.offsetX),
+        cursorY - scaleRatio * (cursorY - params.offsetY),
+        scale,
+        preferred,
+        rotation,
+      );
     }
 
-    const resizeObserver =
-      params.confine === true
-        ? new ResizeObserver(confineCurrentOffsetsWithoutTracking)
-        : undefined;
+    const resizeObserver = new ResizeObserver(() => {
+      if (params.confine === true) {
+        confineTargets();
+      }
+    });
 
-    if (resizeObserver !== undefined) {
-      resizeObserver.observe(element);
+    resizeObserver.observe(element);
 
-      const content =
-        element.firstElementChild instanceof HTMLElement
-          ? element.firstElementChild
-          : undefined;
+    if (element.firstElementChild !== null) {
+      resizeObserver.observe(element.firstElementChild);
+    }
 
-      if (content !== undefined) {
-        resizeObserver.observe(content);
+    $effect(() => {
+      if (params.confine !== true) {
+        writtenScale = undefined;
+        return;
       }
 
-      confineCurrentOffsetsWithoutTracking();
-    }
+      confineTargets();
+    });
 
     element.addEventListener("pointerdown", handlePointerDown);
     element.addEventListener("pointermove", handlePointerMove);
@@ -364,7 +466,7 @@ export function createPanAndZoom(
       element.removeEventListener("pointerup", handlePointerUp);
       element.removeEventListener("pointercancel", handlePointerUp);
       element.removeEventListener("wheel", handleWheel);
-      resizeObserver?.disconnect();
+      resizeObserver.disconnect();
     };
   };
 }
@@ -373,15 +475,17 @@ function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
 }
 
-function distance(x1: number, y1: number, x2: number, y2: number): number {
-  return Math.hypot(x2 - x1, y2 - y1);
+function distance(p1: PointerEvent, p2: PointerEvent): number {
+  return Math.hypot(p2.clientX - p1.clientX, p2.clientY - p1.clientY);
 }
 
-function midpoint(
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-): [number, number] {
-  return [(x1 + x2) * 0.5, (y1 + y2) * 0.5];
+function angle(p1: PointerEvent, p2: PointerEvent): number {
+  return (
+    (Math.atan2(p2.clientY - p1.clientY, p2.clientX - p1.clientX) * 180) /
+    Math.PI
+  );
+}
+
+function normaliseAngle(degrees: number): number {
+  return degrees - 360 * Math.round(degrees / 360);
 }
